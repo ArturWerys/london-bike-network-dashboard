@@ -4,7 +4,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
-from config import format_hour_range
+from config import format_hour_ranges
 
 import numpy as np
 import streamlit as st
@@ -43,7 +43,7 @@ def show_taylor_chart(
     selected_years,
     selected_month,
     selected_day_type,
-    selected_hour_range,
+    selected_hour_ranges,
     selected_rain_option,
     mean_log = None,
     variance_log = None,
@@ -64,8 +64,8 @@ def show_taylor_chart(
     if selected_day_type != "Wszystkie dni":
         period_label += f", {selected_day_type.lower()}"
 
-    if selected_hour_range is not None:
-        period_label += f", {format_hour_range(selected_hour_range)}"
+    if selected_hour_ranges is not None:
+        period_label += f", {format_hour_ranges(selected_hour_ranges)}"
     
     if selected_rain_option != "Wszystkie dni":
         period_label += f", {selected_rain_option.lower()}"
@@ -269,8 +269,8 @@ def show_taylor_comparison(panels, **options):
     if options["selected_month"] != MONTH_OPTIONS[0]:
         period = f"{options['selected_month'].lower()} {years}"
     title = f"Analiza prawa Taylora, {period}"
-    if options["selected_hour_range"] is not None:
-        title += f", {format_hour_range(options['selected_hour_range'])}"
+    if options["selected_hour_ranges"] is not None:
+        title += f", {format_hour_ranges(options['selected_hour_ranges'])}"
     if options["selected_rain_option"] != "Wszystkie dni":
         title += f", {options['selected_rain_option'].lower()}"
 

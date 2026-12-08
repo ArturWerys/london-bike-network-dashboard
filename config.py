@@ -68,5 +68,12 @@ def format_hour_range(hour_range):
     return f"{hour_range[0]:02d}:00-{hour_range[1]:02d}:59"
 
 
+def format_hour_ranges(hour_ranges):
+    """Etykieta wszystkich przedziałów składających się na jedną analizę."""
+    if hour_ranges is None:
+        return format_hour_range(None)
+    return ", ".join(format_hour_range(hours) for hours in hour_ranges)
+
+
 LONDON_LATITUDE = 51.5085
 LONDON_LONGITUDE = -0.1257

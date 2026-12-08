@@ -29,6 +29,20 @@ def show_parameter(column, label, value):
         st.markdown(f"**{value}**")
 
 
+def update_time_windows():
+    """Pełny dzień i konkretne przedziały wybieramy rozłącznie."""
+    selected = st.session_state["selected_time_windows"]
+    previous = st.session_state.get("previous_time_windows", [TIME_WINDOW_OPTIONS[0]])
+    full_day = TIME_WINDOW_OPTIONS[0]
+    if full_day in selected and len(selected) > 1:
+        selected = (
+            [window for window in selected if window != full_day]
+            if full_day in previous else [full_day]
+        )
+    st.session_state["selected_time_windows"] = selected
+    st.session_state["previous_time_windows"] = selected.copy()
+
+
 def main():
     st.set_page_config(page_title=PAGE_TITLE, layout="wide")
     st.title(PAGE_TITLE)
@@ -67,7 +81,18 @@ def main():
         )
         compare_days = st.checkbox("Dni robocze i weekendy na jednym wykresie")
         selected_day_type = st.selectbox("Rodzaj dnia:", DAY_TYPE_OPTIONS, disabled=compare_days)
-        selected_time_window = st.selectbox("Godziny:", TIME_WINDOW_OPTIONS)
+        if "selected_time_windows" not in st.session_state:
+            st.session_state["selected_time_windows"] = [TIME_WINDOW_OPTIONS[0]]
+        selected_time_windows = st.pills(
+            "Godziny:",
+            options=TIME_WINDOW_OPTIONS,
+            selection_mode="multi",
+            key="selected_time_windows",
+            on_change=update_time_windows,
+            help="Wybrane przedziały są analizowane łącznie. Pełny dzień obejmuje wszystkie godziny.",
+        )
+        if not selected_time_windows:
+            st.info("Wybierz przynajmniej jeden przedział godzinowy, aby uruchomić analizę.")
 
         selected_rain_option = st.radio(
             "Warunki pogodowe:",
@@ -138,7 +163,8 @@ def main():
         )
 
     run_analysis = st.button(
-        "Uruchom analizę", type="primary", disabled=not selected_years
+        "Uruchom analizę", type="primary",
+        disabled=not selected_years or not selected_time_windows,
     )
 
     # Wyświetlenie danych i wybranych parametrów po uruchomieniu analizy
@@ -154,16 +180,19 @@ def main():
 
         month_number = MONTH_OPTIONS.index(selected_month) or None
 
-        hour_range = HOUR_RANGES[
-            TIME_WINDOW_OPTIONS.index(selected_time_window)
-        ]
+        hour_ranges = (
+            None if TIME_WINDOW_OPTIONS[0] in selected_time_windows else [
+                hours for label, hours in zip(TIME_WINDOW_OPTIONS, HOUR_RANGES)
+                if label in selected_time_windows
+            ]
+        )
 
         day_types = ["Dni robocze", "Weekendy"] if compare_days else [selected_day_type]
         panels = []
         chart_options = dict(
             selected_years=selected_years,
             selected_month=selected_month,
-            selected_hour_range=hour_range,
+            selected_hour_ranges=hour_ranges,
             selected_rain_option=selected_rain_option,
             excluded_high_mean_points=excluded_high_mean_points,
             excluded_low_mean_points=excluded_low_mean_points,
@@ -172,7 +201,7 @@ def main():
         for day_type in day_types:
             period_rides, daily_counts = prepare_daily_counts(
                 rides_data_filtered, selected_years, month_number,
-                day_type=day_type, hour_range=hour_range,
+                day_type=day_type, hour_ranges=hour_ranges,
                 selected_rain_option=selected_rain_option,
             )
             mean_and_variance_counts = pd.DataFrame({
@@ -214,7 +243,9 @@ def main():
             show_parameter(col1, "Lata", ", ".join(str(year) for year in selected_years))
             show_parameter(col2, "Miesiąc", selected_month)
             show_parameter(col3, "Rodzaj dnia", "Dni robocze i weekendy" if compare_days else selected_day_type)
-            show_parameter(col4, "Godziny", selected_time_window)
+            show_parameter(col4, "Godziny", ", ".join(
+                label for label in TIME_WINDOW_OPTIONS if label in selected_time_windows
+            ))
             show_parameter(col5, "Pogoda", selected_rain_option)
 
             st.divider()

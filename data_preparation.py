@@ -60,9 +60,17 @@ def filter_low_values(data, min_mean=MIN_MEAN):
     return filtered_data, min_variance
 
 
-def prepare_daily_counts(rides_data, years, month_number=None, day_type="Wszystkie dni", hour_range=None, selected_rain_option="Wszystkie dni"):
+def prepare_daily_counts(rides_data, years, month_number=None, day_type="Wszystkie dni", hour_range=None, selected_rain_option="Wszystkie dni", *, hour_ranges=None):
     """Obliczanie dziennej liczby przejazdów dla wybranego okresu,
-    opcjonalnie w określonym przedziale godzinowym."""
+    opcjonalnie w sumie wybranych przedziałów godzinowych.
+
+    hour_range zachowuje zgodność ze skryptami dla pojedynczego przedziału.
+    hour_ranges=None oznacza pełny dzień, a pusta lista brak godzin.
+    """
+    if hour_range is not None:
+        if hour_ranges is not None:
+            raise ValueError("Podaj hour_range albo hour_ranges, nie oba jednocześnie.")
+        hour_ranges = [hour_range]
 
     # Angielskie argumenty skryptów i polskie etykiety interfejsu.
     day_types = {
@@ -114,14 +122,15 @@ def prepare_daily_counts(rides_data, years, month_number=None, day_type="Wszystk
             days = days[days.day_of_week >= 5]
 
     # Opcjonalne filtrowanie według godzin
-    if hour_range is not None:
-        start_hour, end_hour = hour_range
+    if hour_ranges is not None:
         hours = ride_dates.dt.hour
-        if start_hour <= end_hour:
-            hour_mask = hours.between(start_hour, end_hour)
-        else:
-            # Night: 22–23 i 0–5, bez przesuwania dat kalendarzowych.
-            hour_mask = (hours >= start_hour) | (hours <= end_hour)
+        hour_mask = pd.Series(False, index=rides_data.index)
+        for start_hour, end_hour in hour_ranges:
+            if start_hour <= end_hour:
+                hour_mask |= hours.between(start_hour, end_hour)
+            else:
+                # Night: 22–23 i 0–5, bez przesuwania dat kalendarzowych.
+                hour_mask |= (hours >= start_hour) | (hours <= end_hour)
         period_mask &= hour_mask
 
     # Pogoda ogranicza przejazdy i dni używane do obliczania statystyk.
