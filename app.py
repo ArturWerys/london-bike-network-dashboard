@@ -19,7 +19,7 @@ from data_preparation import (
 )
 from log_binning_aw import log_binning_aw
 from station_filters import get_present_excluded_stations
-from taylors_law_chart import show_taylor_chart
+from taylors_law_chart import show_taylor_chart, show_taylor_comparison
 
 
 def show_parameter(column, label, value):
@@ -65,7 +65,8 @@ def main():
             required=True,
             key="selected_month",
         )
-        selected_day_type = st.selectbox("Rodzaj dnia:", DAY_TYPE_OPTIONS)
+        compare_days = st.checkbox("Dni robocze i weekendy na jednym wykresie")
+        selected_day_type = st.selectbox("Rodzaj dnia:", DAY_TYPE_OPTIONS, disabled=compare_days)
         selected_time_window = st.selectbox("Godziny:", TIME_WINDOW_OPTIONS)
 
         selected_rain_option = st.radio(
@@ -157,65 +158,53 @@ def main():
             TIME_WINDOW_OPTIONS.index(selected_time_window)
         ]
 
-        period_rides, daily_counts = prepare_daily_counts(
-            rides_data_filtered,
-            selected_years,
-            month_number,
-            day_type=selected_day_type,
-            hour_range=hour_range,
-            selected_rain_option=selected_rain_option
+        day_types = ["Dni robocze", "Weekendy"] if compare_days else [selected_day_type]
+        panels = []
+        chart_options = dict(
+            selected_years=selected_years,
+            selected_month=selected_month,
+            selected_hour_range=hour_range,
+            selected_rain_option=selected_rain_option,
+            excluded_high_mean_points=excluded_high_mean_points,
+            excluded_low_mean_points=excluded_low_mean_points,
+            binned=selected_type == "Z binowaniem",
         )
-
-        # Średnia i wariancja uwzględniają wszystkie dni wybranego okresu.
-        mean_and_variance_counts = pd.DataFrame({
-            "mean_count": daily_counts.mean(axis=1),
-            "variance": daily_counts.var(axis=1, ddof=0),
-        }).reset_index()
-        chart_data, min_variance = filter_low_values(
-            mean_and_variance_counts, min_mean=min_mean
-        )
-
-        if chart_data.empty:
-            st.warning("Brak danych spełniających progi analizy w wybranym okresie.")
-
-        if selected_type == "Z binowaniem" and not chart_data.empty:
-            mean_log, variance_log = log_binning_aw(
-                chart_data["mean_count"],
-                chart_data["variance"],
-                binning_factor
-            )
-
-            show_taylor_chart(
-                mean_values=chart_data["mean_count"],
-                variance_values=chart_data["variance"],
-                mean_log=mean_log,
-                variance_log=variance_log,
-                selected_years=selected_years,
-                selected_month=selected_month,
-                selected_day_type=selected_day_type,
-                selected_hour_range=hour_range,
+        for day_type in day_types:
+            period_rides, daily_counts = prepare_daily_counts(
+                rides_data_filtered, selected_years, month_number,
+                day_type=day_type, hour_range=hour_range,
                 selected_rain_option=selected_rain_option,
-                excluded_high_mean_points=excluded_high_mean_points,
-                excluded_low_mean_points=excluded_low_mean_points,
-                binned=True
             )
-        st.write(f"Liczba przejazdów: {len(period_rides):,}")
-        st.write(f"Liczba stacji: {period_rides['start_station_id'].nunique()}")
-        st.write(f"Liczba analizowanych dni: {len(daily_counts.columns)}")
+            mean_and_variance_counts = pd.DataFrame({
+                "mean_count": daily_counts.mean(axis=1),
+                "variance": daily_counts.var(axis=1, ddof=0),
+            }).reset_index()
+            chart_data, min_variance = filter_low_values(
+                mean_and_variance_counts, min_mean=min_mean
+            )
+            st.write(f"**{day_type}**")
+            st.write(f"Liczba przejazdów: {len(period_rides):,}")
+            st.write(f"Liczba stacji: {period_rides['start_station_id'].nunique()}")
+            st.write(f"Liczba analizowanych dni: {len(daily_counts.columns)}")
+            if chart_data.empty:
+                st.warning(f"{day_type}: brak danych spełniających progi analizy.")
+                continue
+            data = dict(mean_values=chart_data["mean_count"],
+                        variance_values=chart_data["variance"])
+            if selected_type == "Z binowaniem":
+                data["mean_log"], data["variance_log"] = log_binning_aw(
+                    chart_data["mean_count"], chart_data["variance"], binning_factor
+                )
+            panels.append((day_type, data))
 
-        if selected_type == "Bez binowania" and not chart_data.empty:
-            show_taylor_chart(
-                mean_values=chart_data["mean_count"],
-                variance_values=chart_data["variance"],
-                selected_years=selected_years,
-                selected_month=selected_month,
-                selected_day_type=selected_day_type,
-                selected_hour_range=hour_range,
-                selected_rain_option=selected_rain_option,
-                excluded_high_mean_points=excluded_high_mean_points,
-                excluded_low_mean_points=excluded_low_mean_points,
-                binned=False
-            )
+        if compare_days:
+            if len(panels) == 2:
+                show_taylor_comparison(panels, **chart_options)
+            else:
+                st.warning("Porównanie wymaga danych dla dni roboczych i weekendów.")
+        elif panels:
+            show_taylor_chart(**panels[0][1], **chart_options,
+                              selected_day_type=selected_day_type)
 
         with st.container(border=True):
             st.markdown("**Parametry analizy**")
@@ -224,7 +213,7 @@ def main():
             col1, col2, col3, col4, col5 = st.columns(5)
             show_parameter(col1, "Lata", ", ".join(str(year) for year in selected_years))
             show_parameter(col2, "Miesiąc", selected_month)
-            show_parameter(col3, "Rodzaj dnia", selected_day_type)
+            show_parameter(col3, "Rodzaj dnia", "Dni robocze i weekendy" if compare_days else selected_day_type)
             show_parameter(col4, "Godziny", selected_time_window)
             show_parameter(col5, "Pogoda", selected_rain_option)
 
