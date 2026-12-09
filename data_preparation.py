@@ -45,6 +45,8 @@ def filter_low_values(data, min_mean=MIN_MEAN):
     )
 
     filtered_data = data.loc[mask].copy()
+    if filtered_data.empty:
+        return filtered_data, np.nan
 
     # Punkt o najmnniejszej dopuszczalnej średniej
     reference_point = filtered_data.sort_values(

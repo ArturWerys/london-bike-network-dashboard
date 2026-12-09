@@ -79,17 +79,32 @@ def main():
             required=True,
             key="selected_month",
         )
-        compare_days = st.checkbox("Dni robocze i weekendy na jednym wykresie")
+        comparison_mode = st.selectbox(
+            "Porównanie:",
+            ["Brak", "Dni robocze i weekendy", "Dni deszczowe i bezdeszczowe", "Przedziały godzinowe"],
+            key="comparison_mode",
+        )
+        compare_days = comparison_mode == "Dni robocze i weekendy"
+        compare_weather = comparison_mode == "Dni deszczowe i bezdeszczowe"
+        compare_hours = comparison_mode == "Przedziały godzinowe"
+        comparing = compare_days or compare_weather or compare_hours
         selected_day_type = st.selectbox("Rodzaj dnia:", DAY_TYPE_OPTIONS, disabled=compare_days)
         if "selected_time_windows" not in st.session_state:
             st.session_state["selected_time_windows"] = [TIME_WINDOW_OPTIONS[0]]
+        if compare_hours and TIME_WINDOW_OPTIONS[0] in st.session_state["selected_time_windows"]:
+            st.session_state["selected_time_windows"] = TIME_WINDOW_OPTIONS[1:].copy()
+            st.session_state["previous_time_windows"] = TIME_WINDOW_OPTIONS[1:].copy()
         selected_time_windows = st.pills(
             "Godziny:",
-            options=TIME_WINDOW_OPTIONS,
+            options=TIME_WINDOW_OPTIONS[1:] if compare_hours else TIME_WINDOW_OPTIONS,
             selection_mode="multi",
             key="selected_time_windows",
             on_change=update_time_windows,
-            help="Wybrane przedziały są analizowane łącznie. Pełny dzień obejmuje wszystkie godziny.",
+            help=(
+                "Każdy zaznaczony przedział tworzy osobną chmurę punktów na wspólnych osiach."
+                if compare_hours else
+                "Wybrane przedziały są analizowane łącznie. Pełny dzień obejmuje wszystkie godziny."
+            ),
         )
         if not selected_time_windows:
             st.info("Wybierz przynajmniej jeden przedział godzinowy, aby uruchomić analizę.")
@@ -99,21 +114,33 @@ def main():
             options=RAIN_OPTIONS,
             index=0,
             horizontal=True,
+            disabled=compare_weather,
         )
+        if compare_weather:
+            st.caption("Dni deszczowe: suma deszczu > 0 mm; bezdeszczowe: 0 mm. Brak deszczu nie oznacza bezchmurnego nieba.")
 
-    # Parametry dopasowania
+    # Rodzaj wykresu i parametry dopasowania
     with col_fit_filters:
-        st.subheader("Rodzaj dopasowania")
+        st.subheader("Rodzaj wykresu")
 
         selected_type = st.segmented_control(
-            "Rodzaj dopasowania:",
-            options=["Z binowaniem", "Bez binowania"],
+            "Rodzaj wykresu:",
+            options=["Z binowaniem", "Bez binowania", "Sama chmura punktów"],
             selection_mode="single",
             default="Z binowaniem",
             required=True,
             label_visibility="collapsed",
             key="selected_type",
         )
+        clouds_only = selected_type == "Sama chmura punktów"
+        if clouds_only:
+            st.caption(
+                f"Chmury na wspólnych osiach: {comparison_mode.lower()}, bez binowania i dopasowania."
+                if comparing else
+                "Poszczególne stacje dla wybranego zakresu danych, bez binowania i dopasowania."
+            )
+        elif comparing:
+            st.caption("Chmury i niezależne dopasowania na wspólnych osiach. Wartości α i R² dla każdej grupy znajdziesz w prawym dolnym rogu.")
 
         excluded_high_mean_points = 0
         excluded_low_mean_points = 0
@@ -134,7 +161,7 @@ def main():
                 "Liczba pomijanych w dopasowaniu punktów o największej średniej:",
                 min_value=0,
                 max_value=10,
-                value=1,
+                value=0,
                 step=1,
             )
 
@@ -147,7 +174,7 @@ def main():
             )
             
 
-        else:
+        elif not clouds_only:
             st.subheader("Parametry dopasowania bez binowania")
 
         st.subheader("Filtracja danych")
@@ -159,7 +186,7 @@ def main():
             step=0.01,
             format="%.2f",
             key="min_mean",
-            help="Minimalna wariancja automatycznie przyjmuje tę samą wartość.",
+            help="Minimalna wariancja pochodzi z punktu o najmniejszej dopuszczalnej średniej, osobno dla każdej grupy.",
         )
 
     run_analysis = st.button(
@@ -187,8 +214,20 @@ def main():
             ]
         )
 
-        day_types = ["Dni robocze", "Weekendy"] if compare_days else [selected_day_type]
+        if compare_hours:
+            groups = [
+                (label, selected_day_type, selected_rain_option, [hours])
+                for label, hours in zip(TIME_WINDOW_OPTIONS[1:], HOUR_RANGES[1:])
+                if label in selected_time_windows
+            ]
+        elif compare_weather:
+            groups = [(rain, selected_day_type, rain, hour_ranges) for rain in RAIN_OPTIONS[1:]]
+        elif compare_days:
+            groups = [(day, day, selected_rain_option, hour_ranges) for day in DAY_TYPE_OPTIONS[1:]]
+        else:
+            groups = [(selected_day_type, selected_day_type, selected_rain_option, hour_ranges)]
         panels = []
+        variance_thresholds = []
         chart_options = dict(
             selected_years=selected_years,
             selected_month=selected_month,
@@ -198,11 +237,11 @@ def main():
             excluded_low_mean_points=excluded_low_mean_points,
             binned=selected_type == "Z binowaniem",
         )
-        for day_type in day_types:
+        for group_label, day_type, rain_option, group_hours in groups:
             period_rides, daily_counts = prepare_daily_counts(
                 rides_data_filtered, selected_years, month_number,
-                day_type=day_type, hour_ranges=hour_ranges,
-                selected_rain_option=selected_rain_option,
+                day_type=day_type, hour_ranges=group_hours,
+                selected_rain_option=rain_option,
             )
             mean_and_variance_counts = pd.DataFrame({
                 "mean_count": daily_counts.mean(axis=1),
@@ -211,12 +250,13 @@ def main():
             chart_data, min_variance = filter_low_values(
                 mean_and_variance_counts, min_mean=min_mean
             )
-            st.write(f"**{day_type}**")
+            variance_thresholds.append((group_label, min_variance))
+            st.write(f"**{group_label}**")
             st.write(f"Liczba przejazdów: {len(period_rides):,}")
             st.write(f"Liczba stacji: {period_rides['start_station_id'].nunique()}")
             st.write(f"Liczba analizowanych dni: {len(daily_counts.columns)}")
             if chart_data.empty:
-                st.warning(f"{day_type}: brak danych spełniających progi analizy.")
+                st.warning(f"{group_label}: brak danych spełniających progi analizy.")
                 continue
             data = dict(mean_values=chart_data["mean_count"],
                         variance_values=chart_data["variance"])
@@ -224,16 +264,21 @@ def main():
                 data["mean_log"], data["variance_log"] = log_binning_aw(
                     chart_data["mean_count"], chart_data["variance"], binning_factor
                 )
-            panels.append((day_type, data))
+            panels.append((group_label, data))
 
-        if compare_days:
-            if len(panels) == 2:
-                show_taylor_comparison(panels, **chart_options)
+        if comparing:
+            if len(panels) == len(groups):
+                show_taylor_comparison(
+                    panels, clouds_only=clouds_only,
+                    comparison_kind="hours" if compare_hours else "weather" if compare_weather else "day_type",
+                    selected_day_type=selected_day_type, **chart_options,
+                )
             else:
-                st.warning("Porównanie wymaga danych dla dni roboczych i weekendów.")
+                st.warning("Porównanie wymaga danych dla wszystkich wybranych grup: " + comparison_mode.lower() + ".")
         elif panels:
             show_taylor_chart(**panels[0][1], **chart_options,
-                              selected_day_type=selected_day_type)
+                              selected_day_type=selected_day_type,
+                              clouds_only=clouds_only)
 
         with st.container(border=True):
             st.markdown("**Parametry analizy**")
@@ -246,28 +291,34 @@ def main():
             show_parameter(col4, "Godziny", ", ".join(
                 label for label in TIME_WINDOW_OPTIONS if label in selected_time_windows
             ))
-            show_parameter(col5, "Pogoda", selected_rain_option)
+            show_parameter(col5, "Pogoda", comparison_mode if compare_weather else selected_rain_option)
 
             st.divider()
 
-            # Parametry dopasowania
-            col1, col2, col3 = st.columns(3)
-            if selected_type == "Z binowaniem":
-                show_parameter(col1, "Współczynnik a", f"{binning_factor:.2f}")
-            show_parameter(
-                col2,
-                "Pominięte punkty o największej wartości średniej",
-                excluded_high_mean_points,
-            )
-            show_parameter(
-                col3,
-                "Pominięte punkty o najmniejszej wartości średniej",
-                excluded_low_mean_points,
-            )
+            if clouds_only:
+                mode_label = "Nałożone chmury punktów" if comparing else "Sama chmura punktów"
+                st.caption(f"{mode_label} — bez binowania i dopasowania.")
+            else:
+                # Parametry dopasowania
+                col1, col2, col3 = st.columns(3)
+                if selected_type == "Z binowaniem":
+                    show_parameter(col1, "Współczynnik a", f"{binning_factor:.2f}")
+                show_parameter(
+                    col2,
+                    "Pominięte punkty o największej wartości średniej",
+                    excluded_high_mean_points,
+                )
+                show_parameter(
+                    col3,
+                    "Pominięte punkty o najmniejszej wartości średniej",
+                    excluded_low_mean_points,
+                )
 
-            col1, col2 = st.columns(2)
-            show_parameter(col1, "Minimalna średnia", f"{min_mean:g}")
-            show_parameter(col2, "Minimalna wariancja ", f"{min_variance:g}")
+            threshold_columns = st.columns(1 + len(variance_thresholds))
+            show_parameter(threshold_columns[0], "Minimalna średnia", f"{min_mean:g}")
+            for column, (group_label, threshold) in zip(threshold_columns[1:], variance_thresholds):
+                label = f"Minimalna wariancja — {group_label.lower()}" if comparing else "Minimalna wariancja"
+                show_parameter(column, label, f"{threshold:g}" if pd.notna(threshold) else "Brak danych")
 
     st.divider()
 
