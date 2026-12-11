@@ -259,7 +259,8 @@ def main():
                 st.warning(f"{group_label}: brak danych spełniających progi analizy.")
                 continue
             data = dict(mean_values=chart_data["mean_count"],
-                        variance_values=chart_data["variance"])
+                        variance_values=chart_data["variance"],
+                        analyzed_day_count=len(daily_counts.columns))
             if selected_type == "Z binowaniem":
                 data["mean_log"], data["variance_log"] = log_binning_aw(
                     chart_data["mean_count"], chart_data["variance"], binning_factor

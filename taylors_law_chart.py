@@ -7,6 +7,8 @@ import matplotlib.pyplot as plt
 from matplotlib import font_manager
 from matplotlib.colors import to_rgba
 from matplotlib.lines import Line2D
+from matplotlib.textpath import TextPath
+from matplotlib.transforms import Affine2D
 from config import format_hour_ranges
 
 import numpy as np
@@ -23,10 +25,14 @@ if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
         font_manager.fontManager.addfont(str(font_path))
 
 EXPORT_DPI = 300
-POINT_COLORS = ["#80C4E9", "#B19CD9", "#8FD6AC", "#D98BA7"]
-LINE_COLORS = ["#102A43", "#65458C", "#326B50", "#963D60"]
-MARKERS = ["o", "^", "s", "D"]
-POINT_ALPHA = 0.4
+POINT_COLORS = ["#80C4E9", "#B19CD9", "#8FD6AC", "#D98BA7", "#E7B77F"]
+LINE_COLORS = ["#102A43", "#65458C", "#326B50", "#963D60", "#A65E19"]
+DAY_TYPE_COLORS = {
+    "Dni robocze": ("#66C2C2", "#00796B"),
+    "Weekendy": ("#B39DDB", "#4A2176"),
+}
+MARKERS = ["o", "^", "s", "D", "P"]
+POINT_ALPHA = 0.7
 SERIES_STYLE_INDEX = {
     "Wszystkie dni": 0,
     "Dni robocze": 0,
@@ -52,6 +58,29 @@ plt.rcParams.update({
 })
 
 
+def add_weather_day_count(ax, rain_option, day_count, group_label=None):
+    """Dodaj do legendy liczbę analizowanych dni z wektorową ikoną pogody."""
+    weather_styles = {
+        "Dni deszczowe": ("\u2602", "#3498DB", "dzień deszczowy", "dni deszczowych"),
+        "Dni bezdeszczowe": ("\u2600", "#F5A623", "dzień bezdeszczowy", "dni bezdeszczowych"),
+    }
+    if day_count is None or rain_option not in weather_styles:
+        return
+    symbol, color, singular, plural = weather_styles[rain_option]
+    label = f"{day_count} {singular if day_count == 1 else plural}"
+    if group_label and group_label != rain_option:
+        label = f"{group_label} - {label}"
+    # DejaVu Sans jest dostarczana z Matplotlib i zawiera obie ikony.
+    icon = TextPath((0, 0), symbol, size=1,
+                    prop=font_manager.FontProperties(family="DejaVu Sans"))
+    bounds = icon.get_extents()
+    icon = icon.transformed(Affine2D().translate(
+        -bounds.x0 - bounds.width / 2, -bounds.y0 - bounds.height / 2
+    ))
+    ax.plot([], [], linestyle="None", marker=icon, markersize=13,
+            color=color, markeredgewidth=0, label=label, gid="weather-day-count")
+
+
 def show_taylor_chart(
     mean_values,
     variance_values,
@@ -70,6 +99,7 @@ def show_taylor_chart(
     stats_position=(0.98, 0.02),
     series_label=None,
     stats_fontsize=None,
+    analyzed_day_count=None,
 ):
     """Wyświetl chmurę stacji z opcjonalnym dopasowaniem prawa Taylora."""
 
@@ -144,9 +174,10 @@ def show_taylor_chart(
     # Wykres
     series_label = series_label or selected_day_type
     style_index = SERIES_STYLE_INDEX[series_label]
-    cloud_color = POINT_COLORS[style_index]
-    fit_color = LINE_COLORS[style_index]
-    series_prefix = "" if standalone else f"{series_label} — "
+    cloud_color, fit_color = DAY_TYPE_COLORS.get(
+        series_label, (POINT_COLORS[style_index], LINE_COLORS[style_index])
+    )
+    series_prefix = "" if standalone else f"{series_label} - "
 
     if standalone:
         fig, ax = plt.subplots(figsize=(10, 7))
@@ -160,7 +191,7 @@ def show_taylor_chart(
         marker=MARKERS[style_index] if not standalone else "o",
         s=36,
         zorder=1,
-        label="Poszczególne stacje" if standalone else f"{series_label} {years_label}"
+        label="Poszczególne stacje" if standalone else f"Poszczególne stacje: {series_label.lower()}"
     )
 
     if binned and not clouds_only:
@@ -217,6 +248,10 @@ def show_taylor_chart(
         axis.set_minor_locator(NullLocator())
 
     ax.grid(True, which="major", axis="both", alpha=0.3)
+    add_weather_day_count(
+        ax, selected_rain_option, analyzed_day_count,
+        group_label=None if standalone else series_label,
+    )
     ax.legend(
         loc="upper left", frameon=False,
         fontsize=12 if not standalone and not clouds_only else 14,
@@ -331,7 +366,8 @@ def show_taylor_comparison(
             else:
                 group_options["selected_day_type"] = group_label
             stats_position = (
-                (0.76 + 0.22 * (index % 2), 0.20 if index < 2 else 0.02)
+                (0.76 + 0.22 * (index % 2),
+                 0.02 + 0.18 * ((len(panels) + 1) // 2 - 1 - index // 2))
                 if many_series else
                 (0.98, 0.02 + 0.19 * (len(panels) - 1 - index))
             )
@@ -344,14 +380,17 @@ def show_taylor_comparison(
                 st.warning(f"Nie można utworzyć porównania: {group_label.lower()}.")
                 return
         if many_series:
-            # Jedna pozycja na serię zachowuje czytelność przy czterech chmurach.
+            # Jedna pozycja na serię zachowuje czytelność przy wielu chmurach.
             handles = []
             for group_label, _ in panels:
                 style_index = SERIES_STYLE_INDEX[group_label]
-                point_color = to_rgba(POINT_COLORS[style_index], POINT_ALPHA)
+                cloud_color, fit_color = DAY_TYPE_COLORS.get(
+                    group_label, (POINT_COLORS[style_index], LINE_COLORS[style_index])
+                )
+                point_color = to_rgba(cloud_color, POINT_ALPHA)
                 handles.append(Line2D(
                     [], [], label=group_label, marker=MARKERS[style_index],
-                    color=LINE_COLORS[style_index], linewidth=2.5,
+                    color=fit_color, linewidth=2.5,
                     linestyle="None" if clouds_only else "-",
                     markerfacecolor=point_color, markeredgecolor=point_color,
                     markersize=6,
@@ -367,6 +406,7 @@ def show_taylor_comparison(
                         markerfacecolor="white", markeredgecolor="0.35",
                         linestyle="None", markersize=7,
                     ))
+            handles.extend(line for line in ax.lines if line.get_gid() == "weather-day-count")
             ax.legend(handles=handles, loc="upper left", frameon=False, fontsize=14)
         fig.suptitle(fill(title, width=75), fontsize=20)
         fig.tight_layout()
